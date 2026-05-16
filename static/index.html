@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>在线地图标注与协作系统</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            overflow: hidden;
+        }
+        #mapCanvas {
+            display: block;
+            cursor: grab;
+        }
+        #mapCanvas:active {
+            cursor: grabbing;
+        }
+        .toolbar {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+            z-index: 1000;
+            max-width: 280px;
+        }
+        .toolbar h3 {
+            margin-bottom: 10px;
+            color: #333;
+            font-size: 16px;
+        }
+        .toolbar button {
+            width: 100%;
+            padding: 8px 12px;
+            margin: 3px 0;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.2s;
+        }
+        .btn-primary { background: #4CAF50; color: white; }
+        .btn-primary:hover { background: #45a049; }
+        .btn-secondary { background: #2196F3; color: white; }
+        .btn-secondary:hover { background: #1976D2; }
+        .btn-warning { background: #FF9800; color: white; }
+        .btn-warning:hover { background: #F57C00; }
+        .btn-danger { background: #f44336; color: white; }
+        .btn-danger:hover { background: #d32f2f; }
+        .info-panel {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+            z-index: 1000;
+            min-width: 200px;
+        }
+        .info-panel p {
+            margin: 5px 0;
+            font-size: 14px;
+            color: #555;
+        }
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
+            z-index: 2000;
+            justify-content: center;
+            align-items: center;
+        }
+        .modal.active {
+            display: flex;
+        }
+        .modal-content {
+            background: white;
+            padding: 25px;
+            border-radius: 8px;
+            width: 90%;
+            max-width: 400px;
+        }
+        .modal-content h4 {
+            margin-bottom: 15px;
+            color: #333;
+        }
+        .form-group {
+            margin-bottom: 12px;
+        }
+        .form-group label {
+            display: block;
+            margin-bottom: 5px;
+            font-size: 14px;
+            color: #555;
+        }
+        .form-group input,
+        .form-group select,
+        .form-group textarea {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        .form-group textarea {
+            resize: vertical;
+            min-height: 60px;
+        }
+        .modal-buttons {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+        }
+        .modal-buttons button {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .mode-indicator {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 20px;
+            font-size: 14px;
+            z-index: 1000;
+        }
+        .connection-status {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            padding: 8px 15px;
+            border-radius: 20px;
+            font-size: 12px;
+            z-index: 1000;
+        }
+        .connected {
+            background: #4CAF50;
+            color: white;
+        }
+        .disconnected {
+            background: #f44336;
+            color: white;
+        }
+        .zoom-controls {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            z-index: 1000;
+        }
+        .zoom-controls button {
+            width: 40px;
+            height: 40px;
+            border: none;
+            border-radius: 50%;
+            background: white;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+            font-size: 20px;
+            cursor: pointer;
+        }
+        .zoom-controls button:hover {
+            background: #f0f0f0;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="mapCanvas"></canvas>
+
+    <div class="toolbar">
+        <h3>地图工具</h3>
+        <button class="btn-primary" onclick="setMode('pan')">🖱️ 平移模式</button>
+        <button class="btn-secondary" onclick="setMode('marker')">📍 添加标注</button>
+        <button class="btn-secondary" onclick="setMode('route')">🛤️ 路线规划</button>
+        <button class="btn-warning" onclick="toggleHeatmap()">🔥 热力图</button>
+        <button class="btn-warning" onclick="exportPNG()">💾 导出PNG</button>
+        <button class="btn-danger" onclick="clearRoute()">🗑️ 清除路线</button>
+    </div>
+
+    <div class="info-panel">
+        <h3>地图信息</h3>
+        <p>缩放级别: <span id="zoomLevel">10</span></p>
+        <p>中心纬度: <span id="centerLat">39.9042</span></p>
+        <p>中心经度: <span id="centerLng">116.4074</span></p>
+        <p>标注数量: <span id="markerCount">0</span></p>
+        <p>路线距离: <span id="routeDistance">0</span> m</p>
+    </div>
+
+    <div class="zoom-controls">
+        <button onclick="zoomIn()">+</button>
+        <button onclick="zoomOut()">-</button>
+    </div>
+
+    <div class="mode-indicator" id="modeIndicator">平移模式</div>
+
+    <div class="connection-status connected" id="connectionStatus">
+        ● 实时同步中
+    </div>
+
+    <div class="modal" id="markerModal">
+        <div class="modal-content">
+            <h4>添加标注</h4>
+            <div class="form-group">
+                <label>标题</label>
+                <input type="text" id="markerTitle" placeholder="输入标注标题">
+            </div>
+            <div class="form-group">
+                <label>描述</label>
+                <textarea id="markerDesc" placeholder="输入标注描述"></textarea>
+            </div>
+            <div class="form-group">
+                <label>类型</label>
+                <select id="markerType">
+                    <option value="sight">🏛️ 景点</option>
+                    <option value="restaurant">🍽️ 餐厅</option>
+                    <option value="danger">⚠️ 危险区</option>
+                    <option value="custom">📌 自定义</option>
+                </select>
+            </div>
+            <div class="modal-buttons">
+                <button class="btn-danger" onclick="closeModal()">取消</button>
+                <button class="btn-primary" onclick="saveMarker()">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const TILE_SIZE = 256;
+        const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+        let canvas = document.getElementById('mapCanvas');
+        let ctx = canvas.getContext('2d');
+
+        let zoom = 10;
+        let centerLat = 39.9042;
+        let centerLng = 116.4074;
+        let offsetX = 0;
+        let offsetY = 0;
+
+        let isDragging = false;
+        let dragStartX = 0;
+        let dragStartY = 0;
+        let dragOffsetX = 0;
+        let dragOffsetY = 0;
+
+        let mode = 'pan';
+        let markers = [];
+        let routePoints = [];
+        let showHeatmap = false;
+        let pendingMarker = null;
+        let draggingMarker = null;
+        let tileCache = {};
+        let connectionId = '';
+
+        function init() {
+            resizeCanvas();
+            window.addEventListener('resize', resizeCanvas);
+            
+            canvas.addEventListener('mousedown', onMouseDown);
+            canvas.addEventListener('mousemove', onMouseMove);
+            canvas.addEventListener('mouseup', onMouseUp);
+            canvas.addEventListener('wheel', onWheel);
+            canvas.addEventListener('click', onClick);
+
+            loadMarkers();
+            connectSSE();
+            render();
+        }
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            updateInfo();
+        }
+
+        function latLngToTile(lat, lng, z) {
+            const n = Math.pow(2, z);
+            const x = ((lng + 180) / 360) * n;
+            const latRad = lat * Math.PI / 180;
+            const y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * Math.pow(2, z));
+            return { x: x, y: y };
+        }
+
+        function tileToLatLng(x, y, z) {
+            const n = Math.pow(2, z);
+            const lng = x / n * 360 - 180;
+            const latRad = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n)));
+            const lat = latRad * 180 / Math.PI;
+            return { lat: lat, lng: lng };
+        }
+
+        function latLngToPixel(lat, lng) {
+            const tile = latLngToTile(centerLat, centerLng, zoom);
+            const targetTile = latLngToTile(lat, lng, zoom);
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+            return {
+                x: centerX + (targetTile.x - tile.x) * TILE_SIZE + offsetX,
+                y: centerY + (targetTile.y - tile.y) * TILE_SIZE + offsetY
+            };
+        }
+
+        function pixelToLatLng(x, y) {
+            const tile = latLngToTile(centerLat, centerLng, zoom);
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+            const tileX = tile.x - (x - centerX - offsetX) / TILE_SIZE;
+            const tileY = tile.y - (y - centerY - offsetY) / TILE_SIZE;
+            return tileToLatLng(tileX, tileY, zoom);
+        }
+
+        function render() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            const centerTile = latLngToTile(centerLat, centerLng, zoom);
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+            
+            const startX = Math.floor(centerTile.x - centerX / TILE_SIZE - offsetX / TILE_SIZE);
+            const startY = Math.floor(centerTile.y - centerY / TILE_SIZE - offsetY / TILE_SIZE);
+            const endX = Math.ceil(centerTile.x + centerX / TILE_SIZE - offsetX / TILE_SIZE);
+            const endY = Math.ceil(centerTile.y + centerY / TILE_SIZE - offsetY / TILE_SIZE);
+
+            for (let x = startX; x <= endX; x++) {
+                for (let y = startY; y <= endY; y++) {
+                    const tileX = x;
+                    const tileY = y;
+                    const n = Math.pow(2, zoom);
+                    
+                    if (tileX >= 0 && tileX < n && tileY >= 0 && tileY < n) {
+                        const screenX = centerX + (tileX - centerTile.x) * TILE_SIZE + offsetX;
+                        const screenY = centerY + (tileY - centerTile.y) * TILE_SIZE + offsetY;
+                        
+                        const url = TILE_URL.replace('{z}', zoom).replace('{x}', tileX).replace('{y}', tileY);
+                        
+                        if (tileCache[url]) {
+                            ctx.drawImage(tileCache[url], screenX, screenY);
+                        } else {
+                            const img = new Image();
+                            img.crossOrigin = 'anonymous';
+                            img.onload = () => {
+                                tileCache[url] = img;
+                                requestAnimationFrame(render);
+                            };
+                            img.src = url;
+                        }
+                    }
+                }
+            }
+
+            if (showHeatmap) {
+                renderHeatmap();
+            }
+
+            if (routePoints.length > 1) {
+                ctx.strokeStyle = '#2196F3';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                const first = latLngToPixel(routePoints[0].lat, routePoints[0].lng);
+                ctx.moveTo(first.x, first.y);
+                for (let i = 1; i < routePoints.length; i++) {
+                    const p = latLngToPixel(routePoints[i].lat, routePoints[i].lng);
+                    ctx.lineTo(p.x, p.y);
+                }
+                ctx.stroke();
+            }
+
+            routePoints.forEach((p, i) => {
+                const pos = latLngToPixel(p.lat, p.lng);
+                ctx.fillStyle = '#FF9800';
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, 8, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = 'white';
+                ctx.font = 'bold 10px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(i + 1, pos.x, pos.y);
+            });
+
+            markers.forEach(marker => {
+                const pos = latLngToPixel(marker.lat, marker.lng);
+                
+                ctx.fillStyle = getMarkerColor(marker.type);
+                ctx.beginPath();
+                ctx.moveTo(pos.x, pos.y - 20);
+                ctx.lineTo(pos.x - 10, pos.y);
+                ctx.lineTo(pos.x + 10, pos.y);
+                ctx.closePath();
+                ctx.fill();
+                
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y - 25, 8, 0, Math.PI * 2);
+                ctx.fill();
+                
+                ctx.fillStyle = 'white';
+                ctx.font = '10px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(getMarkerIcon(marker.type), pos.x, pos.y - 25);
+            });
+
+            requestAnimationFrame(render);
+        }
+
+        function getMarkerColor(type) {
+            const colors = {
+                sight: '#E91E63',
+                restaurant: '#4CAF50',
+                danger: '#f44336',
+                custom: '#9C27B0'
+            };
+            return colors[type] || '#9C27B0';
+        }
+
+        function getMarkerIcon(type) {
+            const icons = {
+                sight: '🏛',
+                restaurant: '🍽',
+                danger: '⚠',
+                custom: '📌'
+            };
+            return icons[type] || '📌';
+        }
+
+        function renderHeatmap() {
+            const heatCanvas = document.createElement('canvas');
+            heatCanvas.width = canvas.width;
+            heatCanvas.height = canvas.height;
+            const heatCtx = heatCanvas.getContext('2d');
+
+            const blurRadius = Math.max(3, Math.floor(15 - zoom));
+            const heatRadius = blurRadius * 10;
+
+            markers.forEach(marker => {
+                const pos = latLngToPixel(marker.lat, marker.lng);
+                const gradient = heatCtx.createRadialGradient(pos.x, pos.y, 0, pos.x, pos.y, heatRadius);
+                gradient.addColorStop(0, 'rgba(255, 0, 0, 0.5)');
+                gradient.addColorStop(0.5, 'rgba(255, 255, 0, 0.3)');
+                gradient.addColorStop(1, 'rgba(0, 255, 0, 0)');
+                heatCtx.fillStyle = gradient;
+                heatCtx.beginPath();
+                heatCtx.arc(pos.x, pos.y, heatRadius, 0, Math.PI * 2);
+                heatCtx.fill();
+            });
+
+            applyGaussianBlur(heatCtx, canvas.width, canvas.height, blurRadius);
+            ctx.globalAlpha = 0.6;
+            ctx.drawImage(heatCanvas, 0, 0);
+            ctx.globalAlpha = 1;
+        }
+
+        function applyGaussianBlur(ctx, w, h, radius) {
+            const imageData = ctx.getImageData(0, 0, w, h);
+            const data = imageData.data;
+            const temp = new Uint8ClampedArray(data);
+            
+            const kernel = [];
+            let sum = 0;
+            for (let i = -radius; i <= radius; i++) {
+                for (let j = -radius; j <= radius; j++) {
+                    const val = Math.exp(-(i * i + j * j) / (2 * radius * radius));
+                    kernel.push(val);
+                    sum += val;
+                }
+            }
+            for (let i = 0; i < kernel.length; i++) {
+                kernel[i] /= sum;
+            }
+
+            for (let y = radius; y < h - radius; y++) {
+                for (let x = radius; x < w - radius; x++) {
+                    let r = 0, g = 0, b = 0, a = 0;
+                    let k = 0;
+                    for (let dy = -radius; dy <= radius; dy++) {
+                        for (let dx = -radius; dx <= radius; dx++) {
+                            const idx = ((y + dy) * w + (x + dx)) * 4;
+                            r += temp[idx] * kernel[k];
+                            g += temp[idx + 1] * kernel[k];
+                            b += temp[idx + 2] * kernel[k];
+                            a += temp[idx + 3] * kernel[k];
+                            k++;
+                        }
+                    }
+                    const idx = (y * w + x) * 4;
+                    data[idx] = r;
+                    data[idx + 1] = g;
+                    data[idx + 2] = b;
+                    data[idx + 3] = a;
+                }
+            }
+            ctx.putImageData(imageData, 0, 0);
+        }
+
+        function onMouseDown(e) {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+
+            for (let i = markers.length - 1; i >= 0; i--) {
+                const pos = latLngToPixel(markers[i].lat, markers[i].lng);
+                if (Math.hypot(x - pos.x, y - pos.y + 20) < 20) {
+                    draggingMarker = markers[i];
+                    isDragging = true;
+                    return;
+                }
+            }
+
+            if (mode === 'pan') {
+                isDragging = true;
+                dragStartX = x;
+                dragStartY = y;
+                dragOffsetX = offsetX;
+                dragOffsetY = offsetY;
+            }
+        }
+
+        function onMouseMove(e) {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+
+            if (draggingMarker) {
+                const latLng = pixelToLatLng(x, y);
+                draggingMarker.lat = latLng.lat;
+                draggingMarker.lng = latLng.lng;
+                updateMarker(draggingMarker);
+            } else if (isDragging && mode === 'pan') {
+                offsetX = dragOffsetX + (x - dragStartX);
+                offsetY = dragOffsetY + (y - dragStartY);
+                
+                const tile = latLngToTile(centerLat, centerLng, zoom);
+                const newTileX = tile.x - offsetX / TILE_SIZE;
+                const newTileY = tile.y - offsetY / TILE_SIZE;
+                const newCenter = tileToLatLng(newTileX, newTileY, zoom);
+                centerLat = newCenter.lat;
+                centerLng = newCenter.lng;
+                offsetX = 0;
+                offsetY = 0;
+                
+                updateInfo();
+            }
+        }
+
+        function onMouseUp(e) {
+            if (draggingMarker) {
+                draggingMarker = null;
+            }
+            isDragging = false;
+        }
+
+        function onWheel(e) {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            const latLngBefore = pixelToLatLng(x, y);
+            
+            if (e.deltaY < 0) {
+                zoom = Math.min(zoom + 1, 18);
+            } else {
+                zoom = Math.max(zoom - 1, 1);
+            }
+            
+            const posAfter = latLngToPixel(latLngBefore.lat, latLngBefore.lng);
+            offsetX += x - posAfter.x;
+            offsetY += y - posAfter.y;
+            
+            updateInfo();
+        }
+
+        function onClick(e) {
+            if (isDragging || draggingMarker) return;
+            
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+
+            for (let i = markers.length - 1; i >= 0; i--) {
+                const pos = latLngToPixel(markers[i].lat, markers[i].lng);
+                if (Math.hypot(x - pos.x, y - pos.y + 20) < 20) {
+                    if (confirm(`删除标注 "${markers[i].title}"?`)) {
+                        deleteMarker(markers[i].id);
+                    }
+                    return;
+                }
+            }
+
+            if (mode === 'marker') {
+                const latLng = pixelToLatLng(x, y);
+                pendingMarker = { lat: latLng.lat, lng: latLng.lng };
+                document.getElementById('markerModal').classList.add('active');
+            } else if (mode === 'route') {
+                const latLng = pixelToLatLng(x, y);
+                routePoints.push(latLng);
+                calculateRouteDistance();
+            }
+        }
+
+        function setMode(newMode) {
+            mode = newMode;
+            const texts = {
+                pan: '平移模式 - 拖动地图移动',
+                marker: '添加标注模式 - 点击地图添加',
+                route: '路线规划模式 - 点击添加途经点'
+            };
+            document.getElementById('modeIndicator').textContent = texts[mode];
+        }
+
+        function zoomIn() {
+            const latLngBefore = pixelToLatLng(canvas.width / 2, canvas.height / 2);
+            zoom = Math.min(zoom + 1, 18);
+            const posAfter = latLngToPixel(latLngBefore.lat, latLngBefore.lng);
+            offsetX += canvas.width / 2 - posAfter.x;
+            offsetY += canvas.height / 2 - posAfter.y;
+            updateInfo();
+        }
+
+        function zoomOut() {
+            const latLngBefore = pixelToLatLng(canvas.width / 2, canvas.height / 2);
+            zoom = Math.max(zoom - 1, 1);
+            const posAfter = latLngToPixel(latLngBefore.lat, latLngBefore.lng);
+            offsetX += canvas.width / 2 - posAfter.x;
+            offsetY += canvas.height / 2 - posAfter.y;
+            updateInfo();
+        }
+
+        function toggleHeatmap() {
+            showHeatmap = !showHeatmap;
+        }
+
+        function clearRoute() {
+            routePoints = [];
+            document.getElementById('routeDistance').textContent = '0';
+        }
+
+        function closeModal() {
+            document.getElementById('markerModal').classList.remove('active');
+            pendingMarker = null;
+        }
+
+        function saveMarker() {
+            if (!pendingMarker) return;
+            
+            const marker = {
+                lat: pendingMarker.lat,
+                lng: pendingMarker.lng,
+                title: document.getElementById('markerTitle').value || '未命名标注',
+                description: document.getElementById('markerDesc').value,
+                type: document.getElementById('markerType').value
+            };
+            
+            addMarker(marker);
+            closeModal();
+            
+            document.getElementById('markerTitle').value = '';
+            document.getElementById('markerDesc').value = '';
+        }
+
+        function updateInfo() {
+            document.getElementById('zoomLevel').textContent = zoom;
+            document.getElementById('centerLat').textContent = centerLat.toFixed(4);
+            document.getElementById('centerLng').textContent = centerLng.toFixed(4);
+            document.getElementById('markerCount').textContent = markers.length;
+        }
+
+        function haversineDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371000;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            return R * c;
+        }
+
+        async function calculateRouteDistance() {
+            if (routePoints.length < 2) {
+                document.getElementById('routeDistance').textContent = '0';
+                return;
+            }
+            
+            let total = 0;
+            for (let i = 0; i < routePoints.length - 1; i++) {
+                total += haversineDistance(
+                    routePoints[i].lat, routePoints[i].lng,
+                    routePoints[i + 1].lat, routePoints[i + 1].lng
+                );
+            }
+            document.getElementById('routeDistance').textContent = Math.round(total);
+        }
+
+        async function loadMarkers() {
+            try {
+                const res = await fetch('/api/markers');
+                markers = await res.json();
+                updateInfo();
+            } catch (e) {
+                console.error('Failed to load markers:', e);
+            }
+        }
+
+        async function addMarker(marker) {
+            try {
+                const res = await fetch('/api/markers', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Connection-Id': connectionId
+                    },
+                    body: JSON.stringify(marker)
+                });
+                const data = await res.json();
+            } catch (e) {
+                console.error('Failed to add marker:', e);
+            }
+        }
+
+        async function updateMarker(marker) {
+            try {
+                await fetch('/api/markers', {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Connection-Id': connectionId
+                    },
+                    body: JSON.stringify(marker)
+                });
+            } catch (e) {
+                console.error('Failed to update marker:', e);
+            }
+        }
+
+        async function deleteMarker(id) {
+            try {
+                await fetch(`/api/markers?id=${id}&connectionId=${connectionId}`, { method: 'DELETE' });
+            } catch (e) {
+                console.error('Failed to delete marker:', e);
+            }
+        }
+
+        function connectSSE() {
+            const eventSource = new EventSource('/api/sse');
+            
+            eventSource.onopen = () => {
+                document.getElementById('connectionStatus').className = 'connection-status connected';
+                document.getElementById('connectionStatus').textContent = '● 实时同步中';
+            };
+            
+            eventSource.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                switch (data.event) {
+                    case 'connected':
+                        connectionId = data.data.connectionId;
+                        console.log('Connected with ID:', connectionId);
+                        break;
+                    case 'marker_add':
+                        markers.push(data.data);
+                        updateInfo();
+                        break;
+                    case 'marker_update':
+                        const idx = markers.findIndex(m => m.id === data.data.id);
+                        if (idx >= 0) markers[idx] = data.data;
+                        break;
+                    case 'marker_delete':
+                        markers = markers.filter(m => m.id !== data.data.id);
+                        updateInfo();
+                        break;
+                }
+            };
+            
+            eventSource.onerror = () => {
+                document.getElementById('connectionStatus').className = 'connection-status disconnected';
+                document.getElementById('connectionStatus').textContent = '● 连接断开';
+                setTimeout(connectSSE, 3000);
+            };
+        }
+
+        function exportPNG() {
+            const link = document.createElement('a');
+            link.download = 'map-export.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        }
+
+        init();
+    </script>
+</body>
+</html>
